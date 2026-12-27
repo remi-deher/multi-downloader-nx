@@ -13,6 +13,7 @@ export type CrunchyDownloadOptions = {
 	novids?: boolean;
 	noaudio?: boolean;
 	audioDescription?: string[];
+	requireDubs?: boolean;
 	x: number;
 	q: number;
 	fileName: string;

@@ -510,6 +510,15 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		usage: '${dub1} ${dub2}'
 	},
 	{
+		name: 'requireDubs',
+		group: 'dl',
+		describe: 'Do not download an episode when one of the requested dubs does not exist',
+		docDescribe: 'Without this option, a missing dub is only reported and the other ones are downloaded.',
+		service: ['crunchy'],
+		type: 'boolean',
+		usage: ''
+	},
+	{
 		name: 'nosubs',
 		group: 'dl',
 		describe: 'Skip downloading subtitles',

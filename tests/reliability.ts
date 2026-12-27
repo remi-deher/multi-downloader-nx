@@ -88,6 +88,16 @@ const make = (Service: any, fields: object) => Object.assign(Object.create(Servi
 	s = session('other', 'old');
 	assert.equal((await s.run()).ok, false);
 	assert.equal(s.sent.length, 1, 'no second request when the sign-in failed');
+	const missing = (e: object, dubs: string[]) => make(Crunchy, {}).missingDubs(e, dubs);
+	assert.deepEqual(missing(episode(['jpn', 'fra']), ['jpn', 'fra']), []);
+	assert.deepEqual(missing(episode(['jpn']), ['jpn', 'fra']), ['fra']);
+	assert.deepEqual(missing(episode(['jpn', 'fra'], ['jpn']), ['jpn', 'fra']), ['fra'], 'listed but without its version');
+	assert.deepEqual(missing({ data: [{ versions: [{ audio_locale: 'fr-FR' }] }] }, ['fra']), []);
+	assert.deepEqual(missing({ data: [{}] }, ['fra']), [], 'unknown versions never block');
+	let requests = 0;
+	const strict = make(Crunchy, { cmsToken: { cms: {} }, cfg: { bin: { ffmpeg: 'x' } }, refreshToken: async () => void requests++ });
+	assert.equal(await strict.downloadMediaList(episode(['jpn']), { dubLang: ['jpn', 'fra'], requireDubs: true }), undefined);
+	assert.equal(requests, 0, 'nothing is requested');
 	Helper.exec = realExec;
 	Merger.checkMerger = realCheck;
 	fs.rmSync(dir, { recursive: true });

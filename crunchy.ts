@@ -1550,6 +1550,21 @@ export default class Crunchy implements ServiceClass {
 		}
 	}
 
+	/** Requested dubs that the episode does not have. Empty when Crunchyroll does not say which versions exist. */
+	private missingDubs(medias: CrunchyEpMeta, dubLang: string[]): string[] {
+		const found = new Set<string>();
+		for (const media of medias.data) {
+			const lang = media.lang;
+			if (!lang && !media.versions?.length) return [];
+			if (!lang) {
+				for (const l of langsData.languages) if (media.versions?.some((v) => v.audio_locale == l.cr_locale)) found.add(l.code);
+			} else if (!media.versions?.length || media.versions.some((v) => v.audio_locale == lang.cr_locale)) {
+				found.add(lang.code);
+			}
+		}
+		return dubLang.filter((code) => !found.has(code));
+	}
+
 	/**
 	 * Request made with the current session. An episode can outlive its token: the header always follows the latest one,
 	 * and a refused request (401) signs in again and is sent a second time, only once.
@@ -1594,6 +1609,17 @@ export default class Crunchy implements ServiceClass {
 		if (medias.data.every((a) => !a.playback)) {
 			console.warn('Video not available!');
 			return undefined;
+		}
+
+		// Checked before any download, so that nothing is fetched for an episode that would be incomplete
+		const missing = this.missingDubs(medias, options.dubLang);
+		if (missing.length > 0) {
+			const names = missing.map((code) => langsData.languages.find((l) => l.code == code)?.name ?? code).join(', ');
+			if (options.requireDubs) {
+				console.error(`Requested audio not available: ${names}. Nothing was downloaded.`);
+				return undefined;
+			}
+			console.warn(`Requested audio not available: ${names}`);
 		}
 
 		let dlFailed = false;

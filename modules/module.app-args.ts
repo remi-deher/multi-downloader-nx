@@ -57,6 +57,7 @@ export let argvC: {
 	novids: boolean | undefined;
 	noaudio: boolean | undefined;
 	audioDescription: string[] | undefined;
+	requireDubs: boolean | undefined;
 	nosubs: boolean | undefined;
 	dubLang: string[];
 	all: boolean;
