@@ -398,7 +398,7 @@ class Merger {
 		return fontsList;
 	}
 
-	public async merge(type: 'ffmpeg' | 'mkvmerge', bin: string) {
+	public async merge(type: 'ffmpeg' | 'mkvmerge', bin: string): Promise<boolean> {
 		let command: string | undefined = undefined;
 		switch (type) {
 			case 'ffmpeg':
@@ -410,7 +410,7 @@ class Merger {
 		}
 		if (command === undefined) {
 			console.warn('Unable to merge files.');
-			return;
+			return false;
 		}
 		console.info(`[${type}] Started merging`);
 		const res = Helper.exec(type, `"${bin}"`, command);
@@ -419,9 +419,16 @@ class Merger {
 		} else if (!res.isOk) {
 			console.error(res.err);
 			console.error(`[${type}] Merging failed with exit code ${res.err.code}`);
+			return false;
 		} else {
 			console.info(`[${type} Done]`);
 		}
+		// The muxer can end without an error and still leave nothing usable
+		if (!fs.existsSync(this.options.output) || fs.statSync(this.options.output).size === 0) {
+			console.error(`[${type}] No output file was created`);
+			return false;
+		}
+		return true;
 	}
 
 	public cleanUp() {

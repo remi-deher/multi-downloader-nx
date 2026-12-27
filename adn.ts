@@ -93,7 +93,7 @@ export default class AnimationDigitalNetwork implements ServiceClass {
 			const selected = await this.selectShow(parseInt(argv.s), argv.e, argv.but, argv.all);
 			if (selected.isOk) {
 				for (const select of selected.value) {
-					if (!(await this.getEpisode(select, { ...argv, skipsubs: false }))) {
+					if (!(await this.getEpisode(select, { ...argv, skipsubs: false })).isOk) {
 						console.error(`Unable to download selected episode ${select.shortNumber}`);
 						return false;
 					}
@@ -361,11 +361,17 @@ export default class AnimationDigitalNetwork implements ServiceClass {
 		return { isOk: true, value: selEpsArr };
 	}
 
-	public async muxStreams(data: DownloadedMedia[], options: yargs.ArgvType) {
+	public async muxStreams(data: DownloadedMedia[], options: yargs.ArgvType): Promise<boolean> {
 		this.cfg.bin = await yamlCfg.loadBinCfg();
 		let hasAudioStreams = false;
-		if (options.novids || data.filter((a) => a.type === 'Video').length === 0) return console.info('Skip muxing since no vids are downloaded');
-		if (options.subdlfailed && options.skipMuxOnSubFail) return console.info('Skip muxing since some subtitles failed to download');
+		if (options.novids || data.filter((a) => a.type === 'Video').length === 0) {
+			console.info('Skip muxing since no vids are downloaded');
+			return true;
+		}
+		if (options.subdlfailed && options.skipMuxOnSubFail) {
+			console.info('Skip muxing since some subtitles failed to download');
+			return true;
+		}
 		if (data.some((a) => a.type === 'Audio')) {
 			hasAudioStreams = true;
 		}
@@ -450,15 +456,19 @@ export default class AnimationDigitalNetwork implements ServiceClass {
 		if (options.syncTiming) {
 			await merger.createDelays();
 		}
+		let merged: boolean;
 		if (bin.MKVmerge) {
-			await merger.merge('mkvmerge', bin.MKVmerge);
+			merged = await merger.merge('mkvmerge', bin.MKVmerge);
 		} else if (bin.FFmpeg) {
-			await merger.merge('ffmpeg', bin.FFmpeg);
+			merged = await merger.merge('ffmpeg', bin.FFmpeg);
 		} else {
 			console.info('\nDone!\n');
-			return;
+			return true;
 		}
+		// Keep the downloaded tracks when the final file could not be made
+		if (!merged) return false;
 		if (!options.nocleanup) merger.cleanUp();
+		return true;
 	}
 
 	public async getEpisode(data: ADNVideo, options: yargs.ArgvType) {
@@ -469,7 +479,7 @@ export default class AnimationDigitalNetwork implements ServiceClass {
 			return { isOk: false, reason: new Error('Failed to download media list') };
 		} else {
 			if (!options.skipmux) {
-				await this.muxStreams(res.data, { ...options, output: res.fileName });
+				if (!(await this.muxStreams(res.data, { ...options, output: res.fileName }))) return { isOk: false, reason: new Error('Unable to mux the episode') };
 			} else {
 				console.info('Skipping mux');
 			}
@@ -481,7 +491,7 @@ export default class AnimationDigitalNetwork implements ServiceClass {
 				data.id + '',
 				[data.shortNumber]
 			);
-			return { isOk: res, value: undefined };
+			return { isOk: true, value: undefined };
 		}
 	}
 
