@@ -3,6 +3,7 @@ import { Locale } from './playbackData';
 export interface CrunchyPlayStream {
 	assetId: string;
 	audioLocale: Locale;
+	audioRole?: string;
 	bifs: string;
 	burnedInLocale: string;
 	captions: { [key: string]: Caption };

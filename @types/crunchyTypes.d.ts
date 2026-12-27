@@ -12,6 +12,7 @@ export type CrunchyDownloadOptions = {
 	tsd?: boolean;
 	novids?: boolean;
 	noaudio?: boolean;
+	audioDescription?: string[];
 	x: number;
 	q: number;
 	fileName: string;
@@ -114,6 +115,7 @@ export type DownloadedMedia =
 			lang: LanguageItem;
 			path: string;
 			isPrimary?: boolean;
+			description?: boolean;
 	  }
 	| {
 			type: 'Chapters';
@@ -203,6 +205,7 @@ export interface EpisodeVersion {
 	is_premium_only: boolean;
 	media_guid: string;
 	original: boolean;
+	roles?: string[];
 	season_guid: string;
 	variant: string;
 }

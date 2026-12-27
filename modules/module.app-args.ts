@@ -56,6 +56,7 @@ export let argvC: {
 	skipMuxOnSubFail: boolean;
 	novids: boolean | undefined;
 	noaudio: boolean | undefined;
+	audioDescription: string[] | undefined;
 	nosubs: boolean | undefined;
 	dubLang: string[];
 	all: boolean;

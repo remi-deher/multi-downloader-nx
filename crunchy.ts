@@ -1584,8 +1584,18 @@ export default class Crunchy implements ServiceClass {
 		let dlFailed = false;
 		let dlVideoOnce = false; // Variable to save if best selected video quality was downloaded
 
-		for (const mMeta of medias.data) {
-			console.info(`Requesting: [${mMeta.mediaId}] ${mediaName}`);
+		// Audio description is a role of a dub, not a separate version: request the same version again, audio only
+		const described = medias.data.filter((m) => {
+			// A single dub is selected by the option only, without a language on the media itself
+			const lang = m.lang ?? (options.dubLang.length == 1 ? langsData.languages.find((l) => l.code == options.dubLang[0]) : undefined);
+			return lang && options.audioDescription?.includes(lang.code) && m.versions?.some((v) => v.audio_locale == lang.cr_locale && v.roles?.includes('description'));
+		});
+
+		for (const mMeta of [...medias.data, ...described.map((m) => ({ ...m, description: true }))]) {
+			const isDescription = 'description' in mMeta;
+			const novids = options.novids || isDescription;
+			const roleQuery = (sep: string) => (isDescription ? `${sep}audioRole=description` : '');
+			console.info(`Requesting: [${mMeta.mediaId}] ${mediaName}${isDescription ? ` (audio description, ${mMeta.lang?.name ?? options.dubLang[0]})` : ''}`);
 
 			// Make sure we have a media id without a : in it
 			const currentMediaId = mMeta.mediaId.includes(':') ? mMeta.mediaId.split(':')[1] : mMeta.mediaId;
@@ -1621,7 +1631,7 @@ export default class Crunchy implements ServiceClass {
 			}
 
 			const compiledChapters: string[] = [];
-			if (options.chapters) {
+			if (options.chapters && !isDescription) {
 				//Make Chapter Request
 				const chapterRequest = await this.req.getData(`https://static.crunchyroll.com/skip-events/production/${currentMediaId}.json`, {
 					headers: api.crunchyDefHeader
@@ -1793,13 +1803,25 @@ export default class Crunchy implements ServiceClass {
 			}
 
 			const videoPlaybackReq = await this.req.getData(
-				`https://cr-play-service.prd.crunchyrollsvc.com/v3/${currentVersion ? currentVersion.guid : currentMediaId}/${CrunchyVideoPlayStreams[this.token.auth_type === 'web' ? 'chrome' : 'androidtv']}/play?queue=0`,
+				`https://cr-play-service.prd.crunchyrollsvc.com/v3/${currentVersion ? currentVersion.guid : currentMediaId}/${CrunchyVideoPlayStreams[this.token.auth_type === 'web' ? 'chrome' : 'androidtv']}/play?queue=0${roleQuery('&')}`,
 				AuthHeaders
 			);
 			if (!videoPlaybackReq.ok || !videoPlaybackReq.res) {
 				console.warn('Request Video Stream URLs FAILED!');
 			} else {
 				videoStream = (await videoPlaybackReq.res.json()) as CrunchyPlayStream;
+				if (isDescription && videoStream.audioRole !== 'description') {
+					// Never mux the regular dub under the audio description name
+					console.warn('Audio description was not returned by Crunchyroll, skipping it.');
+					await this.req.getData(
+						`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${currentVersion ? currentVersion.guid : currentMediaId}/${videoStream.token}`,
+						{
+							...{ method: 'DELETE' },
+							...AuthHeaders
+						}
+					);
+					continue;
+				}
 				const derivedPlaystreams = {} as CrunchyStreams;
 				for (const hardsub in videoStream.hardSubs) {
 					const stream = videoStream.hardSubs[hardsub];
@@ -1810,7 +1832,7 @@ export default class Crunchy implements ServiceClass {
 				}
 				if (isDLVideoBypass) {
 					const videoDLReq = await this.req.getData(
-						`https://cr-play-service.prd.crunchyrollsvc.com/v3/${currentVersion ? currentVersion.guid : currentMediaId}/${CrunchyVideoPlayStreams[options.vstream]}/download`,
+						`https://cr-play-service.prd.crunchyrollsvc.com/v3/${currentVersion ? currentVersion.guid : currentMediaId}/${CrunchyVideoPlayStreams[options.vstream]}/download${roleQuery('?')}`,
 						AuthHeaders
 					);
 					if (videoDLReq.ok && videoDLReq.res) {
@@ -1847,7 +1869,7 @@ export default class Crunchy implements ServiceClass {
 
 			if (!options.cstream && options.vstream !== options.astream && videoStream) {
 				const audioPlaybackReq = await this.req.getData(
-					`https://cr-play-service.prd.crunchyrollsvc.com/v3/${currentVersion ? currentVersion.guid : currentMediaId}/${CrunchyAudioPlayStreams[options.astream]}/${isDLAudioBypass ? 'download' : 'play?queue=1'}`,
+					`https://cr-play-service.prd.crunchyrollsvc.com/v3/${currentVersion ? currentVersion.guid : currentMediaId}/${CrunchyAudioPlayStreams[options.astream]}/${isDLAudioBypass ? 'download' : 'play?queue=1'}${roleQuery(isDLAudioBypass ? '?' : '&')}`,
 					AuthHeaders
 				);
 				if (!audioPlaybackReq.ok || !audioPlaybackReq.res) {
@@ -1919,12 +1941,12 @@ export default class Crunchy implements ServiceClass {
 			const vpbStreams = pbData.vpb;
 			const apbStreams = pbData.apb;
 
-			if (!canDecrypt && (!options.novids || !options.noaudio)) {
+			if (!canDecrypt && (!novids || !options.noaudio)) {
 				console.error('No valid Widevine or PlayReady CDM detected. Please ensure a supported and functional CDM is installed.');
 				return undefined;
 			}
 
-			if (!this.cfg.bin.mp4decrypt && !this.cfg.bin.shaka && (!options.novids || !options.noaudio)) {
+			if (!this.cfg.bin.mp4decrypt && !this.cfg.bin.shaka && (!novids || !options.noaudio)) {
 				console.error('Neither Shaka nor MP4Decrypt found. Please ensure at least one of them is installed.');
 				return undefined;
 			}
@@ -2068,7 +2090,7 @@ export default class Crunchy implements ServiceClass {
 			let tsFile = undefined;
 
 			// Delete the stream if it's not needed
-			if (options.novids && options.noaudio) {
+			if (novids && options.noaudio) {
 				if (videoStream) {
 					await this.refreshToken(true, true);
 					await this.req.getData(
@@ -2090,7 +2112,7 @@ export default class Crunchy implements ServiceClass {
 				}
 			}
 
-			if (!dlFailed && vcurStream && acurStream && vcurStream !== undefined && acurStream !== undefined && !(options.novids && options.noaudio)) {
+			if (!dlFailed && vcurStream && acurStream && vcurStream !== undefined && acurStream !== undefined && !(novids && options.noaudio)) {
 				const vstreamPlaylistsReq = await this.req.getData(vcurStream.url, AuthHeaders);
 				const astreamPlaylistsReq = vcurStream.url !== acurStream.url ? await this.req.getData(acurStream.url, AuthHeaders) : vstreamPlaylistsReq;
 				if (!vstreamPlaylistsReq.ok || !vstreamPlaylistsReq.res || !astreamPlaylistsReq.ok || !astreamPlaylistsReq.res) {
@@ -2199,10 +2221,18 @@ export default class Crunchy implements ServiceClass {
 						console.info('Stream URL:', chosenVideoSegments.segments[0].uri.split(',.urlset')[0]);
 						// TODO check filename
 						fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
-						const outFile = parseFileName(options.fileName + '.' + (mMeta.lang?.name || lang.name), variables, options.numbers, options.override).join(path.sep);
-						const tempFile = parseFileName(`temp-${currentVersion ? currentVersion.guid : currentMediaId}`, variables, options.numbers, options.override).join(
-							path.sep
-						);
+						const outFile = parseFileName(
+							options.fileName + '.' + (mMeta.lang?.name || lang.name) + (isDescription ? '.AD' : ''),
+							variables,
+							options.numbers,
+							options.override
+						).join(path.sep);
+						const tempFile = parseFileName(
+							`temp-${currentVersion ? currentVersion.guid : currentMediaId}${isDescription ? '-ad' : ''}`,
+							variables,
+							options.numbers,
+							options.override
+						).join(path.sep);
 						const tempTsFile = path.isAbsolute(tempFile as string) ? tempFile : path.join(this.cfg.dir.content, tempFile);
 
 						let encryptionKeysVideo;
@@ -2314,7 +2344,7 @@ export default class Crunchy implements ServiceClass {
 						// When best selected video quality is already downloaded
 						if (dlVideoOnce && options.dlVideoOnce) {
 							console.info('Already downloaded video, skipping video download...');
-						} else if (options.novids) {
+						} else if (novids) {
 							console.info('Skipping video download...');
 						} else {
 							//Download Video
@@ -2477,7 +2507,8 @@ export default class Crunchy implements ServiceClass {
 											type: 'Audio',
 											path: `${tsFile}.audio.m4s`,
 											lang: lang,
-											isPrimary: isPrimary
+											isPrimary: isPrimary && !isDescription,
+											description: isDescription
 										});
 										console.info('Decryption done for audio');
 									}
@@ -2501,11 +2532,12 @@ export default class Crunchy implements ServiceClass {
 									type: 'Audio',
 									path: `${tsFile}.audio.m4s`,
 									lang: lang,
-									isPrimary: isPrimary
+									isPrimary: isPrimary && !isDescription,
+									description: isDescription
 								});
 							}
 						}
-					} else if (!options.novids) {
+					} else if (!novids) {
 						// Init parser
 						const parser = new Parser();
 
@@ -2623,7 +2655,12 @@ export default class Crunchy implements ServiceClass {
 							console.info('Stream URL:', selPlUrl);
 							// TODO check filename
 							fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
-							const outFile = parseFileName(options.fileName + '.' + (mMeta.lang?.name || lang.name), variables, options.numbers, options.override).join(path.sep);
+							const outFile = parseFileName(
+								options.fileName + '.' + (mMeta.lang?.name || lang.name) + (isDescription ? '.AD' : ''),
+								variables,
+								options.numbers,
+								options.override
+							).join(path.sep);
 							console.info(`Output filename: ${outFile}`);
 							const chunkPage = await this.req.getData(selPlUrl, {
 								headers: api.crunchyDefHeader
@@ -2703,12 +2740,12 @@ export default class Crunchy implements ServiceClass {
 							console.error('Quality not selected!\n');
 							dlFailed = true;
 						}
-					} else if (options.novids) {
+					} else if (novids) {
 						fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
 						console.info('Downloading skipped!');
 					}
 				}
-			} else if (options.novids && options.noaudio) {
+			} else if (novids && options.noaudio) {
 				fileName = parseFileName(options.fileName, variables, options.numbers, options.override).join(path.sep);
 			}
 
@@ -2751,7 +2788,7 @@ export default class Crunchy implements ServiceClass {
 				options.skipsubs = true;
 			}
 
-			if (!options.skipsubs && options.dlsubs.indexOf('none') == -1) {
+			if (!options.skipsubs && !isDescription && options.dlsubs.indexOf('none') == -1) {
 				if (
 					(pbData.meta.subtitles && Object.values(pbData.meta.subtitles).length) ||
 					(pbData.meta.closed_captions && Object.values(pbData.meta.closed_captions).length > 0)
@@ -3079,7 +3116,8 @@ export default class Crunchy implements ServiceClass {
 						.map((a): MergerInput => {
 							return {
 								lang: a.lang,
-								path: a.path
+								path: a.path,
+								description: a.description
 							};
 						})
 				: [],

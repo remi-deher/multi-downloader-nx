@@ -16,6 +16,7 @@ export type MergerInput = {
 	duration?: number;
 	delay?: number;
 	isPrimary?: boolean;
+	description?: boolean;
 };
 
 export type SubtitleInput = {
@@ -159,6 +160,7 @@ class Merger {
 			args.push(`-i "${aud.path}"`);
 			metaData.push(`-map ${index}`);
 			metaData.push(`-metadata:s:a:${audioIndex} language=${aud.lang.code}`);
+			if (aud.description) metaData.push(`-metadata:s:a:${audioIndex} title="${aud.lang.name} (Audio Description)" -disposition:a:${audioIndex} visual_impaired`);
 			index++;
 			audioIndex++;
 		}
@@ -268,11 +270,12 @@ class Merger {
 		}
 
 		for (const aud of this.options.onlyAudio) {
-			const trackName = aud.lang.name;
+			const trackName = aud.lang.name + (aud.description ? ' (Audio Description)' : '');
 			args.push('--track-name', `0:"${trackName}"`);
 			args.push(`--language 0:${aud.lang.code}`);
 			args.push('--no-video', '--audio-tracks 0');
-			if (this.options.defaults.audio.code === aud.lang.code) {
+			if (aud.description) args.push('--visual-impaired-flag 0');
+			if (this.options.defaults.audio.code === aud.lang.code && !aud.description) {
 				args.push('--default-track 0');
 			} else {
 				args.push('--default-track 0:0');

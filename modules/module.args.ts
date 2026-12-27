@@ -500,6 +500,16 @@ const args: TAppArg<boolean | number | string | unknown[]>[] = [
 		usage: ''
 	},
 	{
+		name: 'audioDescription',
+		group: 'dl',
+		describe: 'Also download the audio description of these languages, when it exists',
+		docDescribe: 'The track is added after the regular dubs, flagged for visually impaired viewers and never set as default.',
+		choices: dubLanguageCodes,
+		service: ['crunchy'],
+		type: 'array',
+		usage: '${dub1} ${dub2}'
+	},
+	{
 		name: 'nosubs',
 		group: 'dl',
 		describe: 'Skip downloading subtitles',
