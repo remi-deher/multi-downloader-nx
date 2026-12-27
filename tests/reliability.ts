@@ -98,6 +98,11 @@ const make = (Service: any, fields: object) => Object.assign(Object.create(Servi
 	const strict = make(Crunchy, { cmsToken: { cms: {} }, cfg: { bin: { ffmpeg: 'x' } }, refreshToken: async () => void requests++ });
 	assert.equal(await strict.downloadMediaList(episode(['jpn']), { dubLang: ['jpn', 'fra'], requireDubs: true }), undefined);
 	assert.equal(requests, 0, 'nothing is requested');
+	await mux(Crunchy, 0, true);
+	const at = (name: string) => command.indexOf(`${name}"`);
+	assert.ok(at('v.m4s') < at('jpn.m4s') && at('jpn.m4s') < at('fra.m4s') && at('fra.m4s') < at('ad.m4s'), 'requested order, audio description last');
+	assert.equal(command.split('--forced-display-flag 0').length, 2);
+	assert.ok(command.indexOf('--forced-display-flag 0') > at('full.ass') && command.indexOf('--forced-display-flag 0') < at('signs.ass'));
 	Helper.exec = realExec;
 	Merger.checkMerger = realCheck;
 	fs.rmSync(dir, { recursive: true });

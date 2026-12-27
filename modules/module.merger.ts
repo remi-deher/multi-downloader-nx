@@ -293,6 +293,7 @@ class Merger {
 					`0:"${(subObj.language.language || subObj.language.name) + `${subObj.closedCaption === true ? ` ${this.options.ccTag}` : ''}` + `${subObj.signs === true ? ' Signs' : ''}`}"`
 				);
 				args.push('--language', `0:"${subObj.language.code}"`);
+				if (subObj.signs && !subObj.closedCaption) args.push('--forced-display-flag 0');
 				//TODO: look into making Closed Caption default if it's the only sub of the default language downloaded
 				if (this.options.defaults.sub.code === subObj.language.code && !subObj.closedCaption) {
 					args.push('--default-track 0');

@@ -3136,6 +3136,9 @@ export default class Crunchy implements ServiceClass {
 		if (data.some((a) => a.type === 'Audio')) {
 			hasAudioStreams = true;
 		}
+		// Audio in the requested order, the audio descriptions after all the dubs
+		const dubRank = (a: { lang: { code: string }; description?: boolean }) =>
+			(a.description ? options.dubLang.length + 1 : 0) + (options.dubLang.indexOf(a.lang.code) + 1 || options.dubLang.length + 1);
 		const merger = new Merger({
 			onlyVid: hasAudioStreams
 				? data
@@ -3151,6 +3154,7 @@ export default class Crunchy implements ServiceClass {
 			onlyAudio: hasAudioStreams
 				? data
 						.filter((a) => a.type === 'Audio')
+						.sort((a, b) => dubRank(a) - dubRank(b))
 						.map((a): MergerInput => {
 							return {
 								lang: a.lang,
