@@ -1,4 +1,5 @@
-// Offline checks, without any account or download: npx tsx tests/reliability.ts
+// Offline checks, without any account or download: npx tsx tests/reliability.ts --service crunchy
+import { console } from '../modules/log';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -69,7 +70,7 @@ const make = (Service: any, fields: object) => Object.assign(Object.create(Servi
 					return { ok, res: { status: ok ? 200 : 401 } };
 				}
 			},
-			refreshToken: async function () {
+			refreshToken: async function (this: any) {
 				this.refreshes++;
 				this.token = { ...this.token, access_token: refreshed };
 			}
