@@ -550,7 +550,8 @@ export default class Crunchy implements ServiceClass {
 		} else {
 			/*if (ifNeeded)
         return;*/
-			if (!(Date.now() > new Date(this.token.expires).getTime()) && ifNeeded) {
+			// 30 s ahead, so that the token does not expire between this check and the request
+			if (!(Date.now() + 30000 > new Date(this.token.expires).getTime()) && ifNeeded) {
 				return;
 			} else {
 				//console.info('[WARN] The token has expired compleatly. I will try to refresh the token anyway, but you might have to reauth.');
@@ -1549,6 +1550,20 @@ export default class Crunchy implements ServiceClass {
 		}
 	}
 
+	/**
+	 * Request made with the current session. An episode can outlive its token: the header always follows the latest one,
+	 * and a refused request (401) signs in again and is sent a second time, only once.
+	 */
+	private async authGet(url: string, params: FetchParams) {
+		const send = () => this.req.getData(url, { ...params, headers: { ...params.headers, Authorization: `Bearer ${this.token.access_token}` } });
+		const used = this.token.access_token;
+		const first = await send();
+		if (first.ok || first.res?.status !== 401 || !this.token.refresh_token) return first;
+		console.warn('Session expired, signing in again...');
+		await this.refreshToken(false, true);
+		return this.token.access_token === used ? first : await send();
+	}
+
 	public async downloadMediaList(
 		medias: CrunchyEpMeta,
 		options: CrunchyDownloadOptions
@@ -1702,7 +1717,7 @@ export default class Crunchy implements ServiceClass {
 							const maxStart = Math.max(...chapters.map((obj) => obj.start).filter((start): start is number => start !== null && start !== undefined));
 							//We need the duration of the ep
 							let epDuration: number | undefined;
-							const epiMeta = await this.req.getData(
+							const epiMeta = await this.authGet(
 								`${api.content_cms}/objects/${currentMediaId}?force_locale=&preferred_audio_language=ja-JP&locale=${this.locale}`,
 								AuthHeaders
 							);
@@ -1749,10 +1764,10 @@ export default class Crunchy implements ServiceClass {
 			let isDLBypassCapable: boolean = true;
 
 			if (isDLVideoBypass || isDLAudioBypass) {
-				const me = await this.req.getData(api.me, AuthHeaders);
+				const me = await this.authGet(api.me, AuthHeaders);
 				if (me.ok && me.res) {
 					const data_me = await me.res.json();
-					const benefits = await this.req.getData(`https://beta-api.crunchyroll.com/subs/v1/subscriptions/${data_me.external_id}/benefits`, AuthHeaders);
+					const benefits = await this.authGet(`https://beta-api.crunchyroll.com/subs/v1/subscriptions/${data_me.external_id}/benefits`, AuthHeaders);
 					if (benefits.ok && benefits.res) {
 						const data_benefits = (await benefits.res.json()) as { items: { benefit: string }[] };
 						if (data_benefits?.items && !data_benefits.items.find((i) => i.benefit === 'offline_viewing')) {
@@ -1792,17 +1807,17 @@ export default class Crunchy implements ServiceClass {
 
 			if (options.tsd) {
 				console.warn('Total Session Death Active');
-				const activeStreamsReq = await this.req.getData(api.streaming_sessions, AuthHeaders);
+				const activeStreamsReq = await this.authGet(api.streaming_sessions, AuthHeaders);
 				if (activeStreamsReq.ok && activeStreamsReq.res) {
 					const data = await activeStreamsReq.res.json();
 					for (const s of data.items) {
-						await this.req.getData(`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${s.contentId}/${s.token}`, { ...{ method: 'DELETE' }, ...AuthHeaders });
+						await this.authGet(`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${s.contentId}/${s.token}`, { ...{ method: 'DELETE' }, ...AuthHeaders });
 					}
 					console.warn(`Killed ${data.items?.length ?? 0} Sessions`);
 				}
 			}
 
-			const videoPlaybackReq = await this.req.getData(
+			const videoPlaybackReq = await this.authGet(
 				`https://cr-play-service.prd.crunchyrollsvc.com/v3/${currentVersion ? currentVersion.guid : currentMediaId}/${CrunchyVideoPlayStreams[this.token.auth_type === 'web' ? 'chrome' : 'androidtv']}/play?queue=0${roleQuery('&')}`,
 				AuthHeaders
 			);
@@ -1813,13 +1828,10 @@ export default class Crunchy implements ServiceClass {
 				if (isDescription && videoStream.audioRole !== 'description') {
 					// Never mux the regular dub under the audio description name
 					console.warn('Audio description was not returned by Crunchyroll, skipping it.');
-					await this.req.getData(
-						`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${currentVersion ? currentVersion.guid : currentMediaId}/${videoStream.token}`,
-						{
-							...{ method: 'DELETE' },
-							...AuthHeaders
-						}
-					);
+					await this.authGet(`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${currentVersion ? currentVersion.guid : currentMediaId}/${videoStream.token}`, {
+						...{ method: 'DELETE' },
+						...AuthHeaders
+					});
 					continue;
 				}
 				const derivedPlaystreams = {} as CrunchyStreams;
@@ -1831,7 +1843,7 @@ export default class Crunchy implements ServiceClass {
 					};
 				}
 				if (isDLVideoBypass) {
-					const videoDLReq = await this.req.getData(
+					const videoDLReq = await this.authGet(
 						`https://cr-play-service.prd.crunchyrollsvc.com/v3/${currentVersion ? currentVersion.guid : currentMediaId}/${CrunchyVideoPlayStreams[options.vstream]}/download${roleQuery('?')}`,
 						AuthHeaders
 					);
@@ -1868,7 +1880,7 @@ export default class Crunchy implements ServiceClass {
 			}
 
 			if (!options.cstream && options.vstream !== options.astream && videoStream) {
-				const audioPlaybackReq = await this.req.getData(
+				const audioPlaybackReq = await this.authGet(
 					`https://cr-play-service.prd.crunchyrollsvc.com/v3/${currentVersion ? currentVersion.guid : currentMediaId}/${CrunchyAudioPlayStreams[options.astream]}/${isDLAudioBypass ? 'download' : 'play?queue=1'}${roleQuery(isDLAudioBypass ? '?' : '&')}`,
 					AuthHeaders
 				);
@@ -2093,28 +2105,22 @@ export default class Crunchy implements ServiceClass {
 			if (novids && options.noaudio) {
 				if (videoStream) {
 					await this.refreshToken(true, true);
-					await this.req.getData(
-						`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${currentVersion ? currentVersion.guid : currentMediaId}/${videoStream.token}`,
-						{
-							...{ method: 'DELETE' },
-							...AuthHeaders
-						}
-					);
+					await this.authGet(`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${currentVersion ? currentVersion.guid : currentMediaId}/${videoStream.token}`, {
+						...{ method: 'DELETE' },
+						...AuthHeaders
+					});
 				}
 				if (audioStream && videoStream?.token !== audioStream.token) {
-					await this.req.getData(
-						`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${currentVersion ? currentVersion.guid : currentMediaId}/${audioStream.token}`,
-						{
-							...{ method: 'DELETE' },
-							...AuthHeaders
-						}
-					);
+					await this.authGet(`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${currentVersion ? currentVersion.guid : currentMediaId}/${audioStream.token}`, {
+						...{ method: 'DELETE' },
+						...AuthHeaders
+					});
 				}
 			}
 
 			if (!dlFailed && vcurStream && acurStream && vcurStream !== undefined && acurStream !== undefined && !(novids && options.noaudio)) {
-				const vstreamPlaylistsReq = await this.req.getData(vcurStream.url, AuthHeaders);
-				const astreamPlaylistsReq = vcurStream.url !== acurStream.url ? await this.req.getData(acurStream.url, AuthHeaders) : vstreamPlaylistsReq;
+				const vstreamPlaylistsReq = await this.authGet(vcurStream.url, AuthHeaders);
+				const astreamPlaylistsReq = vcurStream.url !== acurStream.url ? await this.authGet(acurStream.url, AuthHeaders) : vstreamPlaylistsReq;
 				if (!vstreamPlaylistsReq.ok || !vstreamPlaylistsReq.res || !astreamPlaylistsReq.ok || !astreamPlaylistsReq.res) {
 					console.error("CAN'T FETCH VIDEO PLAYLISTS!");
 					dlFailed = true;
@@ -2242,13 +2248,13 @@ export default class Crunchy implements ServiceClass {
 						if (chosenVideoSegments.pssh_wvd || chosenVideoSegments.pssh_prd || chosenAudioSegments.pssh_wvd || chosenAudioSegments.pssh_prd) {
 							await this.refreshToken(true, true);
 							if (videoStream) {
-								await this.req.getData(
+								await this.authGet(
 									`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${currentVersion ? currentVersion.guid : currentMediaId}/${videoStream.token}/keepAlive?playhead=1`,
 									{ ...{ method: 'PATCH' }, ...AuthHeaders }
 								);
 							}
 							if (audioStream && videoStream?.token !== audioStream.token) {
-								await this.req.getData(
+								await this.authGet(
 									`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${currentVersion ? currentVersion.guid : currentMediaId}/${audioStream.token}/keepAlive?playhead=1`,
 									{ ...{ method: 'PATCH' }, ...AuthHeaders }
 								);
@@ -2321,7 +2327,7 @@ export default class Crunchy implements ServiceClass {
 
 						if (videoStream) {
 							await this.refreshToken(true, true);
-							await this.req.getData(
+							await this.authGet(
 								`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${currentVersion ? currentVersion.guid : currentMediaId}/${videoStream.token}`,
 								{
 									...{ method: 'DELETE' },
@@ -2330,7 +2336,7 @@ export default class Crunchy implements ServiceClass {
 							);
 						}
 						if (audioStream && videoStream?.token !== audioStream.token) {
-							await this.req.getData(
+							await this.authGet(
 								`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${currentVersion ? currentVersion.guid : currentMediaId}/${audioStream.token}`,
 								{
 									...{ method: 'DELETE' },
@@ -2672,13 +2678,13 @@ export default class Crunchy implements ServiceClass {
 								// We have the stream, so go ahead and delete the active stream
 								if (videoStream) {
 									await this.refreshToken(true, true);
-									await this.req.getData(
+									await this.authGet(
 										`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${currentVersion ? currentVersion.guid : currentMediaId}/${videoStream.token}`,
 										{ ...{ method: 'DELETE' }, ...AuthHeaders }
 									);
 								}
 								if (audioStream && videoStream?.token !== audioStream.token) {
-									await this.req.getData(
+									await this.authGet(
 										`https://cr-play-service.prd.crunchyrollsvc.com/v1/token/${currentVersion ? currentVersion.guid : currentMediaId}/${audioStream.token}`,
 										{ ...{ method: 'DELETE' }, ...AuthHeaders }
 									);

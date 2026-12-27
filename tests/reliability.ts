@@ -56,6 +56,38 @@ const make = (Service: any, fields: object) => Object.assign(Object.create(Servi
 	const media = { downloadMediaList: async () => ({ data: [], fileName: 'x', error: false }), muxStreams: async () => false };
 	assert.equal(await make(Crunchy, media).downloadEpisode({}, {}), false);
 	assert.equal((await make(ADN, { ...media, downloadEpisode: media.downloadMediaList }).getEpisode({}, {})).isOk, false);
+	// Session: `valid` is the only token accepted by the fake server
+	const session = (valid: string, refreshed: string) => {
+		const sent: string[] = [];
+		const cr = make(Crunchy, {
+			token: { access_token: 'old', refresh_token: 'r' },
+			refreshes: 0,
+			req: {
+				getData: async (_: string, p: any) => {
+					sent.push(`${p.method ?? 'GET'} ${p.headers.Authorization} ${p.headers.UA}`);
+					const ok = p.headers.Authorization === `Bearer ${valid}`;
+					return { ok, res: { status: ok ? 200 : 401 } };
+				}
+			},
+			refreshToken: async function () {
+				this.refreshes++;
+				this.token = { ...this.token, access_token: refreshed };
+			}
+		});
+		return { cr, sent, run: () => cr.authGet('u', { method: 'DELETE', headers: { Authorization: 'Bearer stale', UA: 'ua' } }) };
+	};
+	let s = session('old', 'new');
+	assert.equal((await s.run()).ok, true);
+	assert.deepEqual(s.sent, ['DELETE Bearer old ua'], 'the latest token replaces the stale header');
+	s = session('new', 'new');
+	assert.equal((await s.run()).ok, true);
+	assert.deepEqual([s.sent.length, s.cr.refreshes], [2, 1]);
+	s = session('other', 'new');
+	assert.equal((await s.run()).ok, false);
+	assert.deepEqual([s.sent.length, s.cr.refreshes], [2, 1], 'retried only once');
+	s = session('other', 'old');
+	assert.equal((await s.run()).ok, false);
+	assert.equal(s.sent.length, 1, 'no second request when the sign-in failed');
 	Helper.exec = realExec;
 	Merger.checkMerger = realCheck;
 	fs.rmSync(dir, { recursive: true });
